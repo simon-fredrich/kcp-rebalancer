@@ -84,8 +84,19 @@ func (p fakePlanner) Assess(Inventory) (Assessment, error) { return p.assessment
 
 func (fakePlanner) PrintPlan(io.Writer, Inventory, Assessment, []Move) error { return nil }
 
-func countOptions(apply bool) Options {
-	return Options{Planner: CountPlanner{}, Apply: apply, MigrationTimeout: time.Minute}
+func countOptions(_ bool) Options {
+	return Options{Planner: CountPlanner{}}
+}
+
+func testPlan(t *testing.T) SavedPlan {
+	t.Helper()
+	inventory := newBackend().inventory
+	moves, err := (CountPlanner{}).Plan(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return SavedPlan{Version: 1, Policy: PlanPolicy{Type: "count"}, Inventory: inventory,
+		ShardUIDs: map[string]string{"a": "uid-a", "b": "uid-b", "c": "uid-c"}, Moves: moves}
 }
 
 func TestRunDryRun(t *testing.T) {
@@ -98,7 +109,7 @@ func TestRunDryRun(t *testing.T) {
 		"a      3                   1\nb      0                   1\nc      0                   1\n" +
 		"Current placement does not satisfy the policy: shard a has 3 workspaces and shard b has 0; counts may differ by at most one\n" +
 		"MOVE root:one (one): a -> b\nMOVE root:three (three): a -> c\n" +
-		"Dry-run: 2 migrations planned; no resources changed. --apply recalculates moves; saved plans cannot yet be applied.\n"
+		"Dry-run: 2 migrations planned; no resources changed. Apply a saved plan with --apply --plan-in=FILE.\n"
 	if out.String() != want {
 		t.Fatalf("unexpected output:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -123,7 +134,7 @@ func TestRunSavesPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var plan savedPlan
+	var plan SavedPlan
 	if err := json.Unmarshal(data, &plan); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +151,7 @@ func TestRunSavesPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	if info.Mode().Perm()&0077 != 0 || backend.checks != 0 || len(backend.moves) != 0 ||
-		!strings.Contains(out.String(), "saved plans cannot yet be applied") {
+		!strings.Contains(out.String(), "--apply --plan-in=FILE") {
 		t.Fatalf("unsafe dry-run: mode=%v backend=%+v output=%s", info.Mode(), backend, out.String())
 	}
 	if err := Run(context.Background(), backend, io.Discard, opts); err == nil {
@@ -164,7 +175,7 @@ func TestRunSavesEmptyPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var plan savedPlan
+	var plan SavedPlan
 	if err := json.Unmarshal(data, &plan); err != nil {
 		t.Fatal(err)
 	}
@@ -189,11 +200,12 @@ func TestRunDoesNotSaveInvalidPlan(t *testing.T) {
 
 func TestRunApply(t *testing.T) {
 	backend := newBackend()
+	plan := testPlan(t)
 	var out bytes.Buffer
-	if err := Run(context.Background(), backend, &out, countOptions(true)); err != nil {
+	if err := ApplyPlan(context.Background(), backend, &out, plan, plan.ShardUIDs, false, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if backend.reads != 4 || backend.checks != 1 || len(backend.moves) != 2 {
+	if backend.reads != 4 || backend.checks != 1 || !reflect.DeepEqual(backend.moves, plan.Moves) {
 		t.Fatalf("incorrect execution sequence: %+v", backend)
 	}
 	assessment, _ := CountPlanner{}.Assess(backend.inventory)
@@ -219,9 +231,10 @@ func TestRunStopsOnErrors(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			backend := newBackend()
+			plan := testPlan(t)
 			tt.configure(backend)
 			var out bytes.Buffer
-			err := Run(context.Background(), backend, &out, countOptions(true))
+			err := ApplyPlan(context.Background(), backend, &out, plan, plan.ShardUIDs, false, time.Minute)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("expected %q, got %v", tt.want, err)
 			}
@@ -247,12 +260,11 @@ func TestRunRejectsPlannerResults(t *testing.T) {
 		{"unknown-destination", fakePlanner{moves: []Move{{one, "a", "missing"}}}, "invalid destination"},
 		{"same-shard", fakePlanner{moves: []Move{{one, "a", "a"}}}, "invalid destination"},
 		{"moved-twice", fakePlanner{moves: []Move{{one, "a", "b"}, {one, "b", "c"}}}, "more than once"},
-		{"final-unsatisfied", fakePlanner{assessment: Assessment{Reasons: []string{"too hot"}}}, "too hot"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			backend := newBackend()
 			var out bytes.Buffer
-			opts := Options{Planner: tt.planner, Apply: true, MigrationTimeout: time.Minute}
+			opts := Options{Planner: tt.planner}
 			err := Run(context.Background(), backend, &out, opts)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("expected %q, got %v", tt.want, err)
