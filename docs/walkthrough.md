@@ -24,7 +24,7 @@ policy is `count`; preview mode remains the default.
 ## 3. Connect to the shards
 
 [Discovery](../internal/kcp/discovery.go) loads the KCP kubeconfig and lists
-Shards through `/clusters/root`. Each shard uses its advertised `spec.baseURL`,
+Shards through `/services/admin`. Each shard uses its advertised `spec.baseURL`,
 unless a `--shard-server` override supplies an externally reachable endpoint.
 Unknown shard overrides, duplicate or missing shard names, invalid endpoints,
 and empty discovery results fail explicitly. The same kubeconfig credentials

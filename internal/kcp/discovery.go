@@ -28,28 +28,40 @@ type Client struct {
 	out        io.Writer
 }
 
-// Connect discovers shards through root and uses externally reachable endpoints.
+// Connect discovers shards through the admin service and uses externally reachable endpoints.
 func Connect(ctx context.Context, kubeconfig string, overrides map[string]string, stdout io.Writer) (*Client, error) {
-	kcpConfig, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	rootConfig, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
 	if err != nil {
 		return nil, err
 	}
-	kcpConfig.Timeout = 30 * time.Second
-	base, _, _ := strings.Cut(kcpConfig.Host, "/clusters/")
-	kcpConfig.Host = strings.TrimRight(base, "/") + "/clusters/root"
-	rootClient, err := dynamic.NewForConfig(kcpConfig)
+	rootConfig.Timeout = 30 * time.Second
+	base, _, _ := strings.Cut(rootConfig.Host, "/clusters/")
+	base = strings.TrimRight(base, "/")
+	rootConfig.Host = base + "/clusters/root"
+
+	adminConfig := rest.CopyConfig(rootConfig)
+	adminConfig.Host = base + "/services/admin"
+	shards, err := discoverShards(ctx, adminConfig, rootConfig, overrides)
 	if err != nil {
 		return nil, err
 	}
-	shards, err := rootClient.Resource(schema.GroupVersionResource{
+	return &Client{shards: shards, rootConfig: rootConfig, out: stdout}, nil
+}
+
+func discoverShards(ctx context.Context, adminConfig, rootConfig *rest.Config, overrides map[string]string) ([]shard, error) {
+	adminClient, err := dynamic.NewForConfig(adminConfig)
+	if err != nil {
+		return nil, err
+	}
+	shardList, err := adminClient.Resource(schema.GroupVersionResource{
 		Group: "core.kcp.io", Version: "v1alpha1", Resource: "shards",
 	}).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("discover shards: %w", err)
 	}
-	client := &Client{rootConfig: kcpConfig, out: stdout}
+	var shards []shard
 	names := map[string]bool{}
-	for _, obj := range shards.Items {
+	for _, obj := range shardList.Items {
 		name := obj.GetName()
 		if name == "" || names[name] {
 			return nil, fmt.Errorf("missing or duplicate shard name %q", name)
@@ -67,11 +79,11 @@ func Connect(ctx context.Context, kubeconfig string, overrides map[string]string
 			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 			return nil, fmt.Errorf("shard %s: expected HTTPS endpoint without a path, got %q", name, endpoint)
 		}
-		config := rest.CopyConfig(kcpConfig)
+		config := rest.CopyConfig(rootConfig)
 		config.Host = strings.TrimRight(endpoint, "/")
-		client.shards = append(client.shards, shard{Name: name, Config: config})
+		shards = append(shards, shard{Name: name, Config: config})
 	}
-	if len(client.shards) == 0 {
+	if len(shards) == 0 {
 		return nil, fmt.Errorf("no shards discovered")
 	}
 	for name := range overrides {
@@ -79,6 +91,6 @@ func Connect(ctx context.Context, kubeconfig string, overrides map[string]string
 			return nil, fmt.Errorf("endpoint override for unknown shard %q", name)
 		}
 	}
-	sort.Slice(client.shards, func(i, j int) bool { return client.shards[i].Name < client.shards[j].Name })
-	return client, nil
+	sort.Slice(shards, func(i, j int) bool { return shards[i].Name < shards[j].Name })
+	return shards, nil
 }
