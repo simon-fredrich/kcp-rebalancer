@@ -5,7 +5,7 @@ set -o nounset
 set -o pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
-KCP_VERSION="${KCP_VERSION:-v0.33.1}"
+KCP_VERSION="${KCP_VERSION:-v0.34.0}"
 ETCD_DRUID_VERSION="${ETCD_DRUID_VERSION:-v0.39.0}"
 ETCD_IMAGE="${ETCD_IMAGE:-europe-docker.pkg.dev/gardener-project/public/gardener/etcd-wrapper:v0.6.2}"
 ETCD_BACKUP_IMAGE="${ETCD_BACKUP_IMAGE:-europe-docker.pkg.dev/gardener-project/public/gardener/etcdbrctl:v0.41.2}"
