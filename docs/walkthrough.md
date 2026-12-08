@@ -20,7 +20,9 @@ arguments, the migration timeout, `--rebalance-type`, and repeatable
 `--shard-server` HTTPS endpoint overrides before opening connections. The
 rebalance type names a planner in the CLI's `planners` registry. The default
 policy is `count`; preview mode remains the default. `--plan-out` saves a
-preview to a new file and cannot be combined with `--apply`.
+preview to a new file and cannot be combined with `--apply`. Apply requires
+`--plan-in` and uses the policy stored in the plan rather than
+`--rebalance-type`.
 
 ## 3. Connect to the shards
 
@@ -83,16 +85,22 @@ With `--plan-out`, it also writes a versioned JSON file with the initial
 inventory, shard UIDs, policy and ordered moves. The file is created with
 owner-only permissions and existing files are not overwritten.
 
-Saved plans cannot yet be applied. With `--apply`, the runner recalculates moves
-from the current inventory and then:
+With `--apply --plan-in`, the runner loads and validates the saved plan without
+recalculating its moves. It compares shard UIDs and the inventory to the saved
+snapshot. A changed inventory is reported along with impossible moves, and no
+migrations run unless `--force` is provided. Force skips impossible moves,
+does not check policy satisfaction, and never bypasses shard identity checks:
+at least one saved shard must match and every same-named shard must retain its
+UID. Added or removed shards are reported as drift.
+The runner then:
 
 1. Refuses to proceed if a migration in root is not Completed or Failed.
 2. Reads inventory again before each move and compares it with expected placement.
 3. Creates a migration and waits for completion before submitting the next.
 4. Updates expected placement after each completed move.
-5. Reads final inventory, verifies that it matches the expected placement, and
-   asks the planner to assess it. An unsatisfied assessment or assessment error
-   fails execution.
+5. Reads final inventory and verifies that it matches the expected placement.
+   Without `--force`, it also assesses the saved policy. An unsatisfied
+   assessment or assessment error fails execution.
 
 [Migration handling](../internal/kcp/migration.go) checks for existing
 migrations in root and refuses to proceed if any is neither Completed nor

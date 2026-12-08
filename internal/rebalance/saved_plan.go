@@ -19,7 +19,7 @@ type PlanOutput struct {
 	ShardUIDs map[string]string
 }
 
-type savedPlan struct {
+type SavedPlan struct {
 	Version   int               `json:"version"`
 	Policy    PlanPolicy        `json:"policy"`
 	ShardUIDs map[string]string `json:"shardUIDs"`
@@ -31,13 +31,14 @@ func savePlan(output PlanOutput, inventory Inventory, moves []Move) error {
 	if moves == nil {
 		moves = []Move{}
 	}
-	data, err := json.MarshalIndent(savedPlan{
+	data, err := json.MarshalIndent(SavedPlan{
 		Version: 1, Policy: output.Policy, ShardUIDs: output.ShardUIDs,
 		Inventory: inventory, Moves: moves,
 	}, "", "  ")
 	if err != nil {
 		return err
 	}
+
 	data = append(data, '\n')
 	file, err := os.OpenFile(output.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
