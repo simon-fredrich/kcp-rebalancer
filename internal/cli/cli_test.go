@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,8 +34,8 @@ func TestParseDefaults(t *testing.T) {
 }
 
 func TestParseOverrides(t *testing.T) {
-	opts, err := parse([]string{"--apply", "--migration-timeout=2m",
-		"--kcp-kubeconfig=kcp.yaml", "--rebalance-type=count",
+	opts, err := parse([]string{"--apply", "--plan-in=plan.json", "--migration-timeout=2m",
+		"--kcp-kubeconfig=kcp.yaml",
 		"--shard-server=root=https://localhost:8443/", "--shard-server=shard-1=https://localhost:8444"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +57,9 @@ func TestRunRejectsArgumentsBeforeConnecting(t *testing.T) {
 	for _, args := range [][]string{
 		{"positional"}, {"--migration-timeout=0"}, {"--migration-timeout=-1m"},
 		{"--migration-timeout=invalid"}, {"--unknown"}, {"--rebalance-type=unknown"}, {"--rebalance-type="},
-		{"--apply", "--plan-out=plan.json"}, {"--plan-out="},
+		{"--apply"}, {"--apply", "--plan-out=plan.json"}, {"--plan-out="},
+		{"--plan-in=plan.json"}, {"--force"}, {"--apply", "--plan-in="},
+		{"--apply", "--plan-in=plan.json", "--rebalance-type=count"},
 		{"--hosting-kubeconfig=hosting.yaml"}, {"--namespace=kcp"},
 		{"--shard-server=root=http://localhost:8443"}, {"--shard-server=root=https://localhost:8443/clusters/root"},
 		{"--shard-server=https://localhost:8443"}, {"--shard-server==https://localhost:8443"},
@@ -75,18 +78,26 @@ func TestHelp(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "Usage of rebalance:") || !strings.Contains(stderr.String(), "-apply") ||
 		!strings.Contains(stderr.String(), "-rebalance-type") ||
-		!strings.Contains(stderr.String(), "-plan-out") {
+		!strings.Contains(stderr.String(), "-plan-out") || !strings.Contains(stderr.String(), "-plan-in") ||
+		!strings.Contains(stderr.String(), "-force") {
 		t.Fatalf("unexpected help: %s", stderr.String())
 	}
 }
 
 func TestRunWritesPlanFile(t *testing.T) {
+	var moved atomic.Bool
 	shard := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/clusters/*/apis/core.kcp.io/v1alpha1/logicalclusters" {
 			t.Errorf("unexpected shard request: %s", r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"kind":"LogicalClusterList","items":[]}`)
+		if moved.Load() {
+			fmt.Fprint(w, `{"kind":"LogicalClusterList","items":[
+				{"metadata":{"annotations":{"kcp.io/cluster":"one","kcp.io/path":"root:one"}},"status":{"phase":"Ready"}}
+			]}`)
+		} else {
+			fmt.Fprint(w, `{"kind":"LogicalClusterList","items":[]}`)
+		}
 	}))
 	defer shard.Close()
 	root := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -98,10 +109,37 @@ func TestRunWritesPlanFile(t *testing.T) {
 					{"metadata":{"name":"other","uid":"other-uid"},"spec":{"baseURL":%q}}
 				]}`, "https://unused-root", shard.URL)
 		case "/clusters/*/apis/core.kcp.io/v1alpha1/logicalclusters":
-			fmt.Fprint(w, `{"kind":"LogicalClusterList","items":[
+			if moved.Load() {
+				fmt.Fprint(w, `{"kind":"LogicalClusterList","items":[
+					{"metadata":{"annotations":{"kcp.io/cluster":"two","kcp.io/path":"root:two"}},"status":{"phase":"Ready"}}
+				]}`)
+			} else {
+				fmt.Fprint(w, `{"kind":"LogicalClusterList","items":[
 					{"metadata":{"annotations":{"kcp.io/cluster":"one","kcp.io/path":"root:one"}},"status":{"phase":"Ready"}},
 					{"metadata":{"annotations":{"kcp.io/cluster":"two","kcp.io/path":"root:two"}},"status":{"phase":"Ready"}}
 				]}`)
+			}
+		case "/clusters/root/apis/migration.kcp.io/v1alpha1/logicalclustermigrations":
+			if r.Method == http.MethodGet {
+				fmt.Fprint(w, `{"apiVersion":"migration.kcp.io/v1alpha1","kind":"LogicalClusterMigrationList","items":[]}`)
+			} else if r.Method == http.MethodPost {
+				var request struct {
+					Spec struct {
+						Cluster     string `json:"logicalCluster"`
+						Destination string `json:"destinationShard"`
+					} `json:"spec"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
+					request.Spec.Cluster != "one" || request.Spec.Destination != "other" || moved.Load() {
+					t.Errorf("unexpected migration request: %+v, %v", request, err)
+				}
+				moved.Store(true)
+				fmt.Fprint(w, `{"apiVersion":"migration.kcp.io/v1alpha1","kind":"LogicalClusterMigration","metadata":{"name":"rebalance-test"}}`)
+			} else {
+				t.Errorf("unexpected migration method: %s", r.Method)
+			}
+		case "/clusters/root/apis/migration.kcp.io/v1alpha1/logicalclustermigrations/rebalance-test":
+			fmt.Fprint(w, `{"apiVersion":"migration.kcp.io/v1alpha1","kind":"LogicalClusterMigration","metadata":{"name":"rebalance-test"},"status":{"phase":"Completed"}}`)
 		default:
 			t.Errorf("unexpected root request: %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -147,7 +185,7 @@ func TestRunWritesPlanFile(t *testing.T) {
 		t.Fatalf("unexpected plan: %+v", plan)
 	}
 	if !strings.Contains(out.String(), "MOVE root:one (one): root -> other") ||
-		!strings.Contains(out.String(), "saved plans cannot yet be applied") {
+		!strings.Contains(out.String(), "--apply --plan-in=FILE") {
 		t.Fatalf("unexpected output: %s", out.String())
 	}
 	milpPath := filepath.Join(dir, "milp.json")
@@ -166,5 +204,24 @@ func TestRunWritesPlanFile(t *testing.T) {
 	}
 	if plan.Policy.Type != "milp" || plan.Policy.Parameters["migrationCost"] != 1 {
 		t.Fatalf("incorrect MILP policy: %+v", plan.Policy)
+	}
+	args := []string{"--kcp-kubeconfig=" + kubeconfig, "--shard-server=root=" + root.URL,
+		"--apply", "--plan-in=" + path}
+	out.Reset()
+	if err := Run(context.Background(), args, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !moved.Load() || !strings.Contains(out.String(), "Verified: final placement satisfies the policy") {
+		t.Fatalf("saved plan not applied: %s", out.String())
+	}
+	out.Reset()
+	if err := Run(context.Background(), args, &out, io.Discard); err == nil ||
+		!strings.Contains(out.String(), "STALE root:one (one)") {
+		t.Fatalf("expected stale plan on retry: %v, %s", err, out.String())
+	}
+	out.Reset()
+	if err := Run(context.Background(), append(args, "--force"), &out, io.Discard); err != nil ||
+		!strings.Contains(out.String(), "skipping 1 stale moves") {
+		t.Fatalf("expected forced retry to skip stale move: %v, %s", err, out.String())
 	}
 }
