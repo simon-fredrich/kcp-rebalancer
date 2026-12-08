@@ -18,7 +18,7 @@ help:
 		'  make down                         Tear down the local infrastructure' \
 		'  make add-shard ARGS=<name>         Add a shard' \
 		'  make enable-migrations            Enable migration API and feature gate' \
-		'  make create-workspaces [ARGS=<count>] Create workspaces (default: 100)'
+		'  make create-workspaces [ARGS=<count>] Create additional workspaces (default: 100)'
 
 build:
 	go build -o bin/rebalance .
