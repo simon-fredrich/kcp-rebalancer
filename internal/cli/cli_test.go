@@ -3,12 +3,22 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/simon-fredrich/kcp-rebalancer/internal/rebalance"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestParseDefaults(t *testing.T) {
@@ -46,6 +56,7 @@ func TestRunRejectsArgumentsBeforeConnecting(t *testing.T) {
 	for _, args := range [][]string{
 		{"positional"}, {"--migration-timeout=0"}, {"--migration-timeout=-1m"},
 		{"--migration-timeout=invalid"}, {"--unknown"}, {"--rebalance-type=unknown"}, {"--rebalance-type="},
+		{"--apply", "--plan-out=plan.json"}, {"--plan-out="},
 		{"--hosting-kubeconfig=hosting.yaml"}, {"--namespace=kcp"},
 		{"--shard-server=root=http://localhost:8443"}, {"--shard-server=root=https://localhost:8443/clusters/root"},
 		{"--shard-server=https://localhost:8443"}, {"--shard-server==https://localhost:8443"},
@@ -63,7 +74,97 @@ func TestHelp(t *testing.T) {
 		t.Fatalf("expected help, got %v", err)
 	}
 	if !strings.Contains(stderr.String(), "Usage of rebalance:") || !strings.Contains(stderr.String(), "-apply") ||
-		!strings.Contains(stderr.String(), "-rebalance-type") {
+		!strings.Contains(stderr.String(), "-rebalance-type") ||
+		!strings.Contains(stderr.String(), "-plan-out") {
 		t.Fatalf("unexpected help: %s", stderr.String())
+	}
+}
+
+func TestRunWritesPlanFile(t *testing.T) {
+	shard := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/clusters/*/apis/core.kcp.io/v1alpha1/logicalclusters" {
+			t.Errorf("unexpected shard request: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"kind":"LogicalClusterList","items":[]}`)
+	}))
+	defer shard.Close()
+	root := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/services/admin/apis/core.kcp.io/v1alpha1/shards":
+			fmt.Fprintf(w, `{"apiVersion":"core.kcp.io/v1alpha1","kind":"ShardList","items":[
+					{"metadata":{"name":"root","uid":"root-uid"},"spec":{"baseURL":%q}},
+					{"metadata":{"name":"other","uid":"other-uid"},"spec":{"baseURL":%q}}
+				]}`, "https://unused-root", shard.URL)
+		case "/clusters/*/apis/core.kcp.io/v1alpha1/logicalclusters":
+			fmt.Fprint(w, `{"kind":"LogicalClusterList","items":[
+					{"metadata":{"annotations":{"kcp.io/cluster":"one","kcp.io/path":"root:one"}},"status":{"phase":"Ready"}},
+					{"metadata":{"annotations":{"kcp.io/cluster":"two","kcp.io/path":"root:two"}},"status":{"phase":"Ready"}}
+				]}`)
+		default:
+			t.Errorf("unexpected root request: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer root.Close()
+	config := clientcmdapi.Config{
+		Clusters:       map[string]*clientcmdapi.Cluster{"kcp": {Server: root.URL, InsecureSkipTLSVerify: true}},
+		AuthInfos:      map[string]*clientcmdapi.AuthInfo{"admin": {Token: "test-token"}},
+		Contexts:       map[string]*clientcmdapi.Context{"admin": {Cluster: "kcp", AuthInfo: "admin"}},
+		CurrentContext: "admin",
+	}
+	dir := t.TempDir()
+	kubeconfig := filepath.Join(dir, "kubeconfig")
+	if err := clientcmd.WriteToFile(config, kubeconfig); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "plan.json")
+	var out bytes.Buffer
+	if err := Run(context.Background(), []string{
+		"--kcp-kubeconfig=" + kubeconfig, "--shard-server=root=" + root.URL, "--plan-out=" + path,
+	}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan struct {
+		Version   int                  `json:"version"`
+		Policy    rebalance.PlanPolicy `json:"policy"`
+		ShardUIDs map[string]string    `json:"shardUIDs"`
+		Inventory rebalance.Inventory  `json:"inventory"`
+		Moves     []rebalance.Move     `json:"moves"`
+	}
+	if err := json.Unmarshal(data, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Version != 1 || plan.Policy.Type != "count" || plan.ShardUIDs["root"] != "root-uid" ||
+		plan.ShardUIDs["other"] != "other-uid" || len(plan.Inventory["root"]) != 2 ||
+		len(plan.Moves) != 1 || plan.Moves[0].Workspace.Cluster != "one" ||
+		plan.Moves[0].From != "root" || plan.Moves[0].To != "other" {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	if !strings.Contains(out.String(), "MOVE root:one (one): root -> other") ||
+		!strings.Contains(out.String(), "saved plans cannot yet be applied") {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+	milpPath := filepath.Join(dir, "milp.json")
+	if err := Run(context.Background(), []string{
+		"--kcp-kubeconfig=" + kubeconfig, "--shard-server=root=" + root.URL,
+		"--rebalance-type=milp", "--plan-out=" + milpPath,
+	}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(milpPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Policy.Type != "milp" || plan.Policy.Parameters["migrationCost"] != 1 {
+		t.Fatalf("incorrect MILP policy: %+v", plan.Policy)
 	}
 }

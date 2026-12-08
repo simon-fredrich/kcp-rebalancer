@@ -16,8 +16,8 @@ import (
 
 func TestConnect(t *testing.T) {
 	const shards = `{"apiVersion":"core.kcp.io/v1alpha1","kind":"ShardList","items":[
-		{"metadata":{"name":"shard-1"},"spec":{"baseURL":"https://shard-1.internal:6443"}},
-		{"metadata":{"name":"root"},"spec":{"baseURL":"https://root.internal:6443/"}}
+		{"metadata":{"name":"shard-1","uid":"uid-1"},"spec":{"baseURL":"https://shard-1.internal:6443"}},
+		{"metadata":{"name":"root","uid":"uid-root"},"spec":{"baseURL":"https://root.internal:6443/"}}
 	]}`
 	for _, tt := range []struct {
 		name      string
@@ -84,16 +84,34 @@ func TestConnect(t *testing.T) {
 			if len(client.shards) != 2 || client.shards[0].Name != "root" || client.shards[1].Name != "shard-1" {
 				t.Fatalf("unexpected shards: %+v", client.shards)
 			}
+			uids, err := client.ShardUIDs()
+			if err != nil || uids["root"] != "uid-root" || uids["shard-1"] != "uid-1" {
+				t.Fatalf("unexpected shard identities: %v, %v", uids, err)
+			}
 			for _, shard := range client.shards {
 				want := "https://" + shard.Name + ".internal:6443"
 				if endpoint, ok := tt.overrides[shard.Name]; ok {
 					want = strings.TrimRight(endpoint, "/")
 				}
+
 				if shard.Config.Host != want || shard.Config.BearerToken != "admin-token" ||
 					!shard.Config.Insecure || shard.Config.ServerName != "" {
 					t.Fatalf("incorrect endpoint or TLS credentials for %s", shard.Name)
 				}
 			}
+
 		})
+	}
+}
+
+func TestShardUIDsRejectMissingOrDuplicateIdentities(t *testing.T) {
+	for _, shards := range [][]shard{
+		{{Name: "a"}},
+		{{Name: "a", UID: "same"}, {Name: "b", UID: "same"}},
+	} {
+		client := &Client{shards: shards}
+		if _, err := client.ShardUIDs(); err == nil {
+			t.Fatalf("expected invalid identity error for %+v", shards)
+		}
 	}
 }

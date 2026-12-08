@@ -19,6 +19,7 @@ import (
 
 type shard struct {
 	Name   string
+	UID    string
 	Config *rest.Config
 }
 
@@ -26,6 +27,20 @@ type Client struct {
 	shards     []shard
 	rootConfig *rest.Config
 	out        io.Writer
+}
+
+// ShardUIDs returns persistent shard identities for a saved plan.
+func (c *Client) ShardUIDs() (map[string]string, error) {
+	uids := make(map[string]string, len(c.shards))
+	seen := make(map[string]bool, len(c.shards))
+	for _, s := range c.shards {
+		if s.UID == "" || seen[s.UID] {
+			return nil, fmt.Errorf("missing or duplicate UID for shard %q", s.Name)
+		}
+		seen[s.UID] = true
+		uids[s.Name] = s.UID
+	}
+	return uids, nil
 }
 
 // Connect discovers shards through the admin service and uses externally reachable endpoints.
@@ -81,7 +96,7 @@ func discoverShards(ctx context.Context, adminConfig, rootConfig *rest.Config, o
 		}
 		config := rest.CopyConfig(rootConfig)
 		config.Host = strings.TrimRight(endpoint, "/")
-		shards = append(shards, shard{Name: name, Config: config})
+		shards = append(shards, shard{Name: name, UID: string(obj.GetUID()), Config: config})
 	}
 	if len(shards) == 0 {
 		return nil, fmt.Errorf("no shards discovered")

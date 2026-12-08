@@ -21,9 +21,14 @@ type Options struct {
 	Apply bool
 	// MigrationTimeout bounds the wait for each migration.
 	MigrationTimeout time.Duration
+	// PlanOutput requests a saved dry-run plan when non-nil.
+	PlanOutput *PlanOutput
 }
 
 func Run(ctx context.Context, backend Backend, out io.Writer, opts Options) error {
+	if opts.Apply && opts.PlanOutput != nil {
+		return fmt.Errorf("cannot save a plan in apply mode")
+	}
 	inventory, err := backend.Inventory(ctx)
 	if err != nil {
 		return err
@@ -44,7 +49,13 @@ func Run(ctx context.Context, backend Backend, out io.Writer, opts Options) erro
 		return fmt.Errorf("print plan: %w", err)
 	}
 	if !opts.Apply {
-		fmt.Fprintf(out, "Dry-run: %d migrations planned; no resources changed. Use --apply to execute.\n", len(moves))
+		if opts.PlanOutput != nil {
+			if err := savePlan(*opts.PlanOutput, inventory, moves); err != nil {
+				return fmt.Errorf("save plan: %w", err)
+			}
+			fmt.Fprintf(out, "Plan saved to %s.\n", opts.PlanOutput.Path)
+		}
+		fmt.Fprintf(out, "Dry-run: %d migrations planned; no resources changed. --apply recalculates moves; saved plans cannot yet be applied.\n", len(moves))
 		return nil
 	}
 	if err := backend.CheckMigrations(ctx); err != nil {

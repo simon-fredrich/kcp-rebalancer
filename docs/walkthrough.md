@@ -19,7 +19,8 @@ tests and repeated calls do not share global flag state. It validates positional
 arguments, the migration timeout, `--rebalance-type`, and repeatable
 `--shard-server` HTTPS endpoint overrides before opening connections. The
 rebalance type names a planner in the CLI's `planners` registry. The default
-policy is `count`; preview mode remains the default.
+policy is `count`; preview mode remains the default. `--plan-out` saves a
+preview to a new file and cannot be combined with `--apply`.
 
 ## 3. Connect to the shards
 
@@ -78,8 +79,12 @@ the workspace is not on the stated source, the destination is unknown or equal
 to the source, or a workspace is moved twice. It then prints current and
 planned counts or loads, the current assessment, and the proposed moves. In
 preview mode it returns without checking or creating migration objects.
+With `--plan-out`, it also writes a versioned JSON file with the initial
+inventory, shard UIDs, policy and ordered moves. The file is created with
+owner-only permissions and existing files are not overwritten.
 
-With `--apply`, it:
+Saved plans cannot yet be applied. With `--apply`, the runner recalculates moves
+from the current inventory and then:
 
 1. Refuses to proceed if a migration in root is not Completed or Failed.
 2. Reads inventory again before each move and compares it with expected placement.

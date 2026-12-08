@@ -4,7 +4,7 @@ A standalone Go CLI that rebalances non-system logical clusters across
 operator-managed KCP shards. The balancing policy is selected with
 `--rebalance-type`; the default `count` policy balances workspace counts.
 It previews a deterministic plan by default and executes migrations only with
-`--apply`.
+`--apply`. Apply currently recalculates the plan rather than reading a saved one.
 
 ## Requirements
 
@@ -42,7 +42,20 @@ The default KCP kubeconfig is `/tmp/kcp-admin.kubeconfig`; override it with
 `--kcp-kubeconfig`. The Go CLI needs no hosting-cluster kubeconfig or namespace.
 It preserves the kubeconfig's credentials and TLS settings for shard requests.
 
-To apply a plan, add `--apply`:
+Save a dry-run plan for review:
+
+```sh
+go run . --plan-out=plan.json
+```
+
+The JSON file records the initial inventory, shard UIDs, policy and ordered
+moves; it contains no credentials. It is created with owner-only permissions,
+and an existing file is never overwritten. `--plan-out` cannot be combined
+with `--apply`.
+
+**Saved plans cannot yet be applied.** The current apply mode recalculates
+moves from the current inventory, so it may execute a different plan from a
+previous preview:
 
 ```sh
 go run . --apply

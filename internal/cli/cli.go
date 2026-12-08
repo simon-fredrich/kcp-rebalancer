@@ -17,7 +17,7 @@ import (
 // planners lists the policies selectable with --rebalance-type.
 var planners = map[string]func() rebalance.Planner{
 	"count": func() rebalance.Planner { return rebalance.CountPlanner{} },
-	"milp":  func() rebalance.Planner { return rebalance.MILPPlanner{} },
+	"milp":  func() rebalance.Planner { return rebalance.MILPPlanner{MigrationCost: 1} },
 }
 
 type shardOverrides map[string]string
@@ -38,6 +38,7 @@ type options struct {
 	kcp           string
 	rebalanceType string
 	apply         bool
+	planOut       string
 	timeout       time.Duration
 	shards        shardOverrides
 }
@@ -50,13 +51,26 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	flags.StringVar(&opts.rebalanceType, "rebalance-type", "count",
 		"Balancing policy: "+strings.Join(plannerNames(), ", "))
 	flags.Var(opts.shards, "shard-server", "repeatable shard-name=https://host:port override")
-	flags.BoolVar(&opts.apply, "apply", false, "Execute migrations (default: print plan only)")
+	flags.BoolVar(&opts.apply, "apply", false, "Recalculate and execute migrations (default: print plan only)")
+	flags.StringVar(&opts.planOut, "plan-out", "", "Write the dry-run plan to a new JSON file")
 	flags.DurationVar(&opts.timeout, "migration-timeout", 10*time.Minute, "Maximum wait for each migration")
 	if err := flags.Parse(args); err != nil {
 		return opts, err
 	}
+	var planOutProvided bool
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "plan-out" {
+			planOutProvided = true
+		}
+	})
+	if planOutProvided && opts.planOut == "" {
+		return opts, fmt.Errorf("--plan-out requires a non-empty path")
+	}
 	if flags.NArg() != 0 || opts.timeout <= 0 {
 		return opts, fmt.Errorf("unexpected positional arguments or non-positive migration timeout")
+	}
+	if opts.apply && opts.planOut != "" {
+		return opts, fmt.Errorf("--plan-out cannot be used with --apply")
 	}
 	if _, exists := planners[opts.rebalanceType]; !exists {
 		return opts, fmt.Errorf("unknown --rebalance-type %q; available: %s",
@@ -83,9 +97,23 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return rebalance.Run(ctx, client, stdout, rebalance.Options{
+	runOpts := rebalance.Options{
 		Planner:          planners[opts.rebalanceType](),
 		Apply:            opts.apply,
 		MigrationTimeout: opts.timeout,
-	})
+	}
+	if opts.planOut != "" {
+		uids, err := client.ShardUIDs()
+		if err != nil {
+			return fmt.Errorf("identify shards for plan: %w", err)
+		}
+		policy := rebalance.PlanPolicy{Type: opts.rebalanceType}
+		if planner, ok := runOpts.Planner.(rebalance.MILPPlanner); ok {
+			policy.Parameters = map[string]float64{"migrationCost": planner.MigrationCost}
+		}
+		runOpts.PlanOutput = &rebalance.PlanOutput{
+			Path: opts.planOut, Policy: policy, ShardUIDs: uids,
+		}
+	}
+	return rebalance.Run(ctx, client, stdout, runOpts)
 }

@@ -3,8 +3,12 @@ package rebalance
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -94,12 +98,92 @@ func TestRunDryRun(t *testing.T) {
 		"a      3                   1\nb      0                   1\nc      0                   1\n" +
 		"Current placement does not satisfy the policy: shard a has 3 workspaces and shard b has 0; counts may differ by at most one\n" +
 		"MOVE root:one (one): a -> b\nMOVE root:three (three): a -> c\n" +
-		"Dry-run: 2 migrations planned; no resources changed. Use --apply to execute.\n"
+		"Dry-run: 2 migrations planned; no resources changed. --apply recalculates moves; saved plans cannot yet be applied.\n"
 	if out.String() != want {
 		t.Fatalf("unexpected output:\n%s\nwant:\n%s", out.String(), want)
 	}
 	if backend.reads != 1 || backend.checks != 0 || len(backend.moves) != 0 {
 		t.Fatalf("dry-run performed writes or extra checks: %+v", backend)
+	}
+}
+
+func TestRunSavesPlan(t *testing.T) {
+	backend := newBackend()
+	original := cloneInventory(backend.inventory)
+	path := filepath.Join(t.TempDir(), "plan.json")
+	opts := countOptions(false)
+	opts.PlanOutput = &PlanOutput{Path: path, Policy: PlanPolicy{Type: "count"}, ShardUIDs: map[string]string{
+		"a": "uid-a", "b": "uid-b", "c": "uid-c",
+	}}
+	var out bytes.Buffer
+	if err := Run(context.Background(), backend, &out, opts); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan savedPlan
+	if err := json.Unmarshal(data, &plan); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves, err := (CountPlanner{}).Plan(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Version != 1 || plan.Policy.Type != "count" || !reflect.DeepEqual(plan.ShardUIDs, opts.PlanOutput.ShardUIDs) ||
+		!reflect.DeepEqual(plan.Inventory, original) || !reflect.DeepEqual(plan.Moves, wantMoves) {
+		t.Fatalf("incorrect saved plan: %+v", plan)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0077 != 0 || backend.checks != 0 || len(backend.moves) != 0 ||
+		!strings.Contains(out.String(), "saved plans cannot yet be applied") {
+		t.Fatalf("unsafe dry-run: mode=%v backend=%+v output=%s", info.Mode(), backend, out.String())
+	}
+	if err := Run(context.Background(), backend, io.Discard, opts); err == nil {
+		t.Fatal("expected error rather than overwriting an existing plan")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(data, after) {
+		t.Fatalf("existing plan changed: %v", err)
+	}
+}
+
+func TestRunSavesEmptyPlan(t *testing.T) {
+	backend := &fakeBackend{inventory: Inventory{"a": {}}}
+	path := filepath.Join(t.TempDir(), "plan.json")
+	opts := countOptions(false)
+	opts.PlanOutput = &PlanOutput{Path: path, Policy: PlanPolicy{Type: "count"}, ShardUIDs: map[string]string{"a": "uid-a"}}
+	if err := Run(context.Background(), backend, io.Discard, opts); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan savedPlan
+	if err := json.Unmarshal(data, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Moves == nil || len(plan.Moves) != 0 {
+		t.Fatalf("expected empty moves array, got %s", data)
+	}
+}
+
+func TestRunDoesNotSaveInvalidPlan(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.json")
+	opts := Options{
+		Planner:    fakePlanner{moves: []Move{{Workspace: Workspace{Cluster: "missing"}, From: "a", To: "b"}}},
+		PlanOutput: &PlanOutput{Path: path, Policy: PlanPolicy{Type: "count"}},
+	}
+	if err := Run(context.Background(), newBackend(), io.Discard, opts); err == nil {
+		t.Fatal("expected invalid move error")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid plan file exists or cannot be checked: %v", err)
 	}
 }
 
