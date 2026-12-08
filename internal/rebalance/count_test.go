@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestSimplePlannerPlan(t *testing.T) {
+func TestCountPlannerPlan(t *testing.T) {
 	tests := []struct {
 		counts []int
 		moves  int
@@ -33,14 +33,14 @@ func TestSimplePlannerPlan(t *testing.T) {
 				}
 			}
 			before := cloneInventory(input)
-			moves, err := SimplePlanner{}.Plan(input)
+			moves, err := CountPlanner{}.Plan(input)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(moves) != tt.moves {
 				t.Fatalf("got %d moves, want %d", len(moves), tt.moves)
 			}
-			again, _ := SimplePlanner{}.Plan(input)
+			again, _ := CountPlanner{}.Plan(input)
 			if !reflect.DeepEqual(moves, again) {
 				t.Fatal("plan is not deterministic")
 			}
@@ -80,7 +80,7 @@ func TestSimplePlannerPlan(t *testing.T) {
 	}
 }
 
-func TestSimplePlannerAssess(t *testing.T) {
+func TestCountPlannerAssess(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		input     Inventory
@@ -91,7 +91,7 @@ func TestSimplePlannerAssess(t *testing.T) {
 		{"unbalanced", Inventory{"a": {{"one", "root:one", 1}, {"two", "root:two", 1}}, "b": {}}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := SimplePlanner{}.Assess(tt.input)
+			got, err := CountPlanner{}.Assess(tt.input)
 			if err != nil {
 				t.Fatal(err)
 			}

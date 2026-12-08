@@ -16,7 +16,7 @@ func TestParseDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opts.apply || opts.timeout != 10*time.Minute || opts.rebalanceType != "simple" ||
+	if opts.apply || opts.timeout != 10*time.Minute || opts.rebalanceType != "count" ||
 		opts.kcp != "/tmp/kcp-admin.kubeconfig" || len(opts.shards) != 0 {
 		t.Fatalf("unexpected defaults: %+v", opts)
 	}
@@ -24,7 +24,7 @@ func TestParseDefaults(t *testing.T) {
 
 func TestParseOverrides(t *testing.T) {
 	opts, err := parse([]string{"--apply", "--migration-timeout=2m",
-		"--kcp-kubeconfig=kcp.yaml", "--rebalance-type=simple",
+		"--kcp-kubeconfig=kcp.yaml", "--rebalance-type=count",
 		"--shard-server=root=https://localhost:8443/", "--shard-server=shard-1=https://localhost:8444"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestParseOverrides(t *testing.T) {
 
 func TestParseRejectsUnknownRebalanceType(t *testing.T) {
 	_, err := parse([]string{"--rebalance-type=cpu-magic"}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), `unknown --rebalance-type "cpu-magic"; available: simple`) {
+	if err == nil || !strings.Contains(err.Error(), `unknown --rebalance-type "cpu-magic"; available: count`) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

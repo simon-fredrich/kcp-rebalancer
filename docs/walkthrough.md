@@ -2,7 +2,7 @@
 
 This project is a standalone Go CLI for rebalancing non-system logical
 clusters across KCP shards. Balancing policies are selectable; the default
-`simple` policy balances workspace counts, while `milp` minimizes load
+`count` policy balances workspace counts, while `milp` minimizes load
 imbalance while accounting for migration cost. The CLI previews plans unless
 `--apply` is specified.
 
@@ -19,7 +19,7 @@ tests and repeated calls do not share global flag state. It validates positional
 arguments, the migration timeout, `--rebalance-type`, and repeatable
 `--shard-server` HTTPS endpoint overrides before opening connections. The
 rebalance type names a planner in the CLI's `planners` registry. The default
-policy is `simple`; preview mode remains the default.
+policy is `count`; preview mode remains the default.
 
 ## 3. Connect to the shards
 
@@ -56,7 +56,7 @@ execution. A planner receives the inventory and provides three operations:
 - `PrintPlan` prints the policy-specific summary.
 
 Planners work with Go domain types, are deterministic, and do not modify their
-input. The [simple planner](../internal/rebalance/simple.go) sorts shard names
+input. The [count planner](../internal/rebalance/count.go) sorts shard names
 and candidate cluster identities, then simulates moves from the fullest shard
 to the emptiest until counts differ by at most one. The
 [MILP planner](../internal/rebalance/milp.go) minimizes total absolute

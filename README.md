@@ -2,7 +2,7 @@
 
 A standalone Go CLI that rebalances non-system logical clusters across
 operator-managed KCP shards. The balancing policy is selected with
-`--rebalance-type`; the default `simple` policy balances workspace counts.
+`--rebalance-type`; the default `count` policy balances workspace counts.
 It previews a deterministic plan by default and executes migrations only with
 `--apply`.
 
@@ -55,7 +55,7 @@ result. Available policies:
 
 | Type | Policy |
 | --- | --- |
-| `simple` (default) | Shard workspace counts differ by at most one. Workspace size and load are ignored. |
+| `count` (default) | Shard workspace counts differ by at most one. Workspace size and load are ignored. |
 | `milp` | Minimize total absolute deviation from average shard load plus migration cost; prefer fewer migrations when objective values tie. |
 
 The MILP objective is `sum(abs(shard load - average load)) + MigrationCost * moves`.
@@ -198,7 +198,7 @@ make vet
   workspaces. Empty shards remain available as destinations.
 - Nested workspaces count individually and migrate individually. Counts
   describe backing logical clusters, not Workspace objects in their parents.
-- With the `simple` policy, target counts differ by at most one.
+- With the `count` policy, target counts differ by at most one.
 - Planned moves are rejected before printing if a workspace is not on the stated
   source shard, the destination is unknown or equal to the source, or a
   workspace is moved more than once.

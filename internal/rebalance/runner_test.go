@@ -80,14 +80,14 @@ func (p fakePlanner) Assess(Inventory) (Assessment, error) { return p.assessment
 
 func (fakePlanner) PrintPlan(io.Writer, Inventory, Assessment, []Move) error { return nil }
 
-func simpleOptions(apply bool) Options {
-	return Options{Planner: SimplePlanner{}, Apply: apply, MigrationTimeout: time.Minute}
+func countOptions(apply bool) Options {
+	return Options{Planner: CountPlanner{}, Apply: apply, MigrationTimeout: time.Minute}
 }
 
 func TestRunDryRun(t *testing.T) {
 	backend := newBackend()
 	var out bytes.Buffer
-	if err := Run(context.Background(), backend, &out, simpleOptions(false)); err != nil {
+	if err := Run(context.Background(), backend, &out, countOptions(false)); err != nil {
 		t.Fatal(err)
 	}
 	want := "SHARD  CURRENT WORKSPACES  PLANNED WORKSPACES\n" +
@@ -106,13 +106,13 @@ func TestRunDryRun(t *testing.T) {
 func TestRunApply(t *testing.T) {
 	backend := newBackend()
 	var out bytes.Buffer
-	if err := Run(context.Background(), backend, &out, simpleOptions(true)); err != nil {
+	if err := Run(context.Background(), backend, &out, countOptions(true)); err != nil {
 		t.Fatal(err)
 	}
 	if backend.reads != 4 || backend.checks != 1 || len(backend.moves) != 2 {
 		t.Fatalf("incorrect execution sequence: %+v", backend)
 	}
-	assessment, _ := SimplePlanner{}.Assess(backend.inventory)
+	assessment, _ := CountPlanner{}.Assess(backend.inventory)
 	if !assessment.Satisfied || !strings.Contains(out.String(), "Verified:") {
 		t.Fatalf("not verified: %s", out.String())
 	}
@@ -137,7 +137,7 @@ func TestRunStopsOnErrors(t *testing.T) {
 			backend := newBackend()
 			tt.configure(backend)
 			var out bytes.Buffer
-			err := Run(context.Background(), backend, &out, simpleOptions(true))
+			err := Run(context.Background(), backend, &out, countOptions(true))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("expected %q, got %v", tt.want, err)
 			}

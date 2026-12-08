@@ -6,13 +6,13 @@ import (
 	"sort"
 )
 
-// SimplePlanner balances workspace counts: shards may differ by at most one
+// CountPlanner balances workspace counts: shards may differ by at most one
 // workspace. It ignores workspace size and load.
-type SimplePlanner struct{}
+type CountPlanner struct{}
 
 // Plan moves workspaces from the fullest to the emptiest shard until counts
 // differ by at most one.
-func (SimplePlanner) Plan(inventory Inventory) ([]Move, error) {
+func (CountPlanner) Plan(inventory Inventory) ([]Move, error) {
 	names := shardNames(inventory)
 	counts := map[string]int{}
 	candidates := map[string][]Workspace{}
@@ -40,7 +40,7 @@ func (SimplePlanner) Plan(inventory Inventory) ([]Move, error) {
 	}
 }
 
-func (SimplePlanner) Assess(inventory Inventory) (Assessment, error) {
+func (CountPlanner) Assess(inventory Inventory) (Assessment, error) {
 	names := shardNames(inventory)
 	if len(names) == 0 {
 		return Assessment{Satisfied: true}, nil
@@ -58,7 +58,7 @@ func (SimplePlanner) Assess(inventory Inventory) (Assessment, error) {
 		from, counts[from], to, counts[to])}}, nil
 }
 
-func (SimplePlanner) PrintPlan(out io.Writer, inventory Inventory, assessment Assessment, moves []Move) error {
+func (CountPlanner) PrintPlan(out io.Writer, inventory Inventory, assessment Assessment, moves []Move) error {
 	return writePlanReport(out, inventory, assessment, moves, "WORKSPACES",
 		func(inv Inventory, name string) int { return len(inv[name]) })
 }

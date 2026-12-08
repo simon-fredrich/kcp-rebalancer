@@ -16,8 +16,8 @@ import (
 
 // planners lists the policies selectable with --rebalance-type.
 var planners = map[string]func() rebalance.Planner{
-	"simple": func() rebalance.Planner { return rebalance.SimplePlanner{} },
-	"milp":   func() rebalance.Planner { return rebalance.MILPPlanner{} },
+	"count": func() rebalance.Planner { return rebalance.CountPlanner{} },
+	"milp":  func() rebalance.Planner { return rebalance.MILPPlanner{} },
 }
 
 type shardOverrides map[string]string
@@ -47,7 +47,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	flags := flag.NewFlagSet("rebalance", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&opts.kcp, "kcp-kubeconfig", "/tmp/kcp-admin.kubeconfig", "KCP system:masters kubeconfig")
-	flags.StringVar(&opts.rebalanceType, "rebalance-type", "simple",
+	flags.StringVar(&opts.rebalanceType, "rebalance-type", "count",
 		"Balancing policy: "+strings.Join(plannerNames(), ", "))
 	flags.Var(opts.shards, "shard-server", "repeatable shard-name=https://host:port override")
 	flags.BoolVar(&opts.apply, "apply", false, "Execute migrations (default: print plan only)")
