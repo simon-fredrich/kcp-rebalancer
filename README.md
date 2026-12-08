@@ -3,8 +3,8 @@
 A standalone Go CLI that rebalances non-system logical clusters across
 operator-managed KCP shards. The balancing policy is selected with
 `--rebalance-type`; the default `count` policy balances workspace counts.
-It previews a deterministic plan by default and executes migrations only with
-`--apply`. Apply currently recalculates the plan rather than reading a saved one.
+It previews a deterministic plan by default and executes a saved plan only with
+`--apply --plan-in`.
 
 ## Requirements
 
@@ -53,18 +53,30 @@ moves; it contains no credentials. It is created with owner-only permissions,
 and an existing file is never overwritten. `--plan-out` cannot be combined
 with `--apply`.
 
-**Saved plans cannot yet be applied.** The current apply mode recalculates
-moves from the current inventory, so it may execute a different plan from a
-previous preview:
+Review the file and apply its saved moves:
 
 ```sh
-go run . --apply
+go run . --apply --plan-in=plan.json
 ```
+
+Apply never recalculates the moves and does not accept `--rebalance-type`.
+If the inventory has changed, it reports the differences and stale moves and
+stops without migrating. After reviewing those differences, `--force` skips
+impossible moves and executes the remaining saved moves. Forced application
+does not check whether the final placement satisfies the saved policy:
+
+```sh
+go run . --apply --plan-in=plan.json --force
+```
+
+At least one saved shard identity must match, and any same-named shard must
+retain its UID, even with `--force`. Added or removed shards are reported as
+drift. The file is not signed; protect it against changes after review.
 
 ### Balancing policies
 
-`--rebalance-type` selects the policy used to plan moves and to verify the
-result. Available policies:
+`--rebalance-type` selects the policy used to plan moves. Normal apply verifies
+the result using the policy saved in the plan. Available policies:
 
 | Type | Policy |
 | --- | --- |
@@ -89,9 +101,12 @@ make up                                   # Create kind, install cert-manager, t
 export KUBECONFIG=.kube/kind.kubeconfig   # Show hosting contexts and the shell export command
 export KUBECONFIG=.kube/admin.kubeconfig  # Show KCP admin contexts and the shell export command
 make add-shard ARGS=shard-03
-make create-workspaces                    # Create team-1 through team-100 (default; requires kubectl ws)
-make create-workspaces ARGS=10            # Create team-1 through team-10
+make create-workspaces                    # Create 100 additional workspaces (requires kubectl ws)
+make create-workspaces ARGS=10            # Create 10 additional workspaces
 ```
+
+Workspace names use the first available `team-<number>` names, starting at
+`team-1`; existing workspaces are skipped.
 
 KCP's RootShard, Shards, front proxy, certificates, kubeconfig resources, and
 etcd instances live in namespace **`kcp`**. The etcd-druid Helm release also
@@ -217,9 +232,10 @@ make vet
   workspace is moved more than once.
 - Non-Ready clusters, incomplete inventory entries, and duplicate identities
   stop the run.
-- Apply mode checks for active migrations in root and verifies placement before
-  each move. Migrations execute sequentially. Finally, the placement must match
-  the plan and satisfy the selected policy.
+- Apply mode checks shard identities and active migrations in root and verifies
+  placement before each move. Migrations execute sequentially. Finally, the
+  placement must match the executed moves and, unless `--force` was used,
+  satisfy the saved policy.
 - The default per-migration timeout is 10 minutes; override it with
   `--migration-timeout`.
 
