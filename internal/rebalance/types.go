@@ -5,14 +5,15 @@ import (
 )
 
 type Workspace struct {
-	Cluster string
-	Path    string
-	Weight  int
+	Cluster string `json:"cluster"`
+	Path    string `json:"path"`
+	Weight  int    `json:"weight"`
 }
 
 type Move struct {
-	Workspace Workspace
-	From, To  string
+	Workspace Workspace `json:"workspace"`
+	From      string    `json:"from"`
+	To        string    `json:"to"`
 }
 
 // Inventory maps shard names to the workspaces they host.
