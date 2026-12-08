@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -17,18 +18,11 @@ type Backend interface {
 
 type Options struct {
 	Planner Planner
-	// Apply executes the plan; otherwise Run only prints it.
-	Apply bool
-	// MigrationTimeout bounds the wait for each migration.
-	MigrationTimeout time.Duration
 	// PlanOutput requests a saved dry-run plan when non-nil.
 	PlanOutput *PlanOutput
 }
 
 func Run(ctx context.Context, backend Backend, out io.Writer, opts Options) error {
-	if opts.Apply && opts.PlanOutput != nil {
-		return fmt.Errorf("cannot save a plan in apply mode")
-	}
 	inventory, err := backend.Inventory(ctx)
 	if err != nil {
 		return err
@@ -48,48 +42,13 @@ func Run(ctx context.Context, backend Backend, out io.Writer, opts Options) erro
 	if err := opts.Planner.PrintPlan(out, inventory, assessment, moves); err != nil {
 		return fmt.Errorf("print plan: %w", err)
 	}
-	if !opts.Apply {
-		if opts.PlanOutput != nil {
-			if err := savePlan(*opts.PlanOutput, inventory, moves); err != nil {
-				return fmt.Errorf("save plan: %w", err)
-			}
-			fmt.Fprintf(out, "Plan saved to %s.\n", opts.PlanOutput.Path)
+	if opts.PlanOutput != nil {
+		if err := savePlan(*opts.PlanOutput, inventory, moves); err != nil {
+			return fmt.Errorf("save plan: %w", err)
 		}
-		fmt.Fprintf(out, "Dry-run: %d migrations planned; no resources changed. --apply recalculates moves; saved plans cannot yet be applied.\n", len(moves))
-		return nil
+		fmt.Fprintf(out, "Plan saved to %s.\n", opts.PlanOutput.Path)
 	}
-	if err := backend.CheckMigrations(ctx); err != nil {
-		return err
-	}
-	for _, m := range moves {
-		current, err := backend.Inventory(ctx)
-		if err != nil {
-			return err
-		}
-		if !sameInventory(inventory, current) {
-			return fmt.Errorf("placement changed since planning; rerun to compute a new plan")
-		}
-		if err := backend.Migrate(ctx, m, opts.MigrationTimeout); err != nil {
-			return err
-		}
-		applyMove(inventory, m)
-	}
-	final, err := backend.Inventory(ctx)
-	if err != nil {
-		return err
-	}
-	if !sameInventory(inventory, final) {
-		return fmt.Errorf("final placement does not match the plan; inspect the cluster")
-	}
-	assessment, err = opts.Planner.Assess(final)
-	if err != nil {
-		return fmt.Errorf("assess final placement: %w", err)
-	}
-	if !assessment.Satisfied {
-		return fmt.Errorf("final placement does not satisfy the policy: %s; inspect the cluster",
-			strings.Join(assessment.Reasons, "; "))
-	}
-	fmt.Fprintln(out, "Verified: final placement satisfies the policy.")
+	fmt.Fprintf(out, "Dry-run: %d migrations planned; no resources changed. Apply a saved plan with --apply --plan-in=FILE.\n", len(moves))
 	return nil
 }
 
@@ -141,7 +100,7 @@ func validateMoves(inventory Inventory, moves []Move) error {
 			return fmt.Errorf("%s is moved more than once", m.Workspace.Path)
 		}
 		moved[m.Workspace.Cluster] = true
-		if !hosts(inventory[m.From], m.Workspace) {
+		if !slices.Contains(inventory[m.From], m.Workspace) {
 			return fmt.Errorf("%s is not on source shard %q", m.Workspace.Path, m.From)
 		}
 		if _, exists := inventory[m.To]; !exists || m.To == m.From {
@@ -149,15 +108,6 @@ func validateMoves(inventory Inventory, moves []Move) error {
 		}
 	}
 	return nil
-}
-
-func hosts(workspaces []Workspace, w Workspace) bool {
-	for _, candidate := range workspaces {
-		if candidate == w {
-			return true
-		}
-	}
-	return false
 }
 
 // applyMove updates inventory in place as if m had completed.
