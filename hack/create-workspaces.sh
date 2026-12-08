@@ -10,6 +10,14 @@ if [[ "$#" -gt 1 || ! "$workspace_count" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 require_commands kubectl
-for ((i = 1; i <= 10#$workspace_count; i++)); do
+existing_workspaces="$(kubectl get --kubeconfig="${ADMIN_KUBECONFIG}" workspaces.tenancy.kcp.io \
+  -o 'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}')"
+existing_workspaces=$'\n'"${existing_workspaces}"$'\n'
+created=0
+for ((i = 1; created < 10#$workspace_count; i++)); do
+  case "$existing_workspaces" in
+    *$'\n'"team-${i}"$'\n'*) continue ;;
+  esac
   kubectl ws create --kubeconfig="${ADMIN_KUBECONFIG}" "team-${i}"
+  ((created += 1))
 done
