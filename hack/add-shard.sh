@@ -102,7 +102,7 @@ metadata:
     app.kubernetes.io/name: kcp-operator
     app.kubernetes.io/managed-by: kustomize
 spec:
-  replicas: 1
+  replicas: 2
   etcd:
     endpoints:
       - http://${ETCD_NAME}-client.${NAMESPACE}.svc.cluster.local:2379
