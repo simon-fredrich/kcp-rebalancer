@@ -207,9 +207,16 @@ Environment variables configure scripts; use `--kcp-kubeconfig` and
 ### Teardown and existing installations
 
 ```sh
+make reset-kcp             # Delete KCP data and redeploy the initial root-only setup
 make teardown-kcp          # Delete KCP resources, etcd data, and both operators
 make down                  # Delete the entire kind cluster and generated kubeconfigs
 ```
+
+`make reset-kcp` runs `teardown-kcp` followed by `deploy-kcp` against the
+existing hosting cluster. **It deletes the KCP workspaces, migrations, added
+shards, and their etcd PVCs.** It does not delete the kind cluster. The
+redeployment uses the current environment configuration; regenerate any
+separate rebalancer credentials afterward.
 
 `make teardown-kcp` treats `KCP_NAMESPACE` as a dedicated environment: it deletes
 all KCP operator resources, cert-manager Certificates/Issuers, and etcd resources

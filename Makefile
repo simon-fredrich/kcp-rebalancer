@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: help build test vet deploy-infra teardown-infra deploy-kcp teardown-kcp \
+.PHONY: help build test vet deploy-infra teardown-infra deploy-kcp teardown-kcp reset-kcp \
 	up down add-shard enable-migrations create-workspaces
 
 help:
@@ -14,6 +14,7 @@ help:
 		'  make teardown-infra               Delete the local kind infrastructure' \
 		'  make deploy-kcp                   Deploy KCP to the local cluster' \
 		'  make teardown-kcp                 Remove KCP from the local cluster' \
+		'  make reset-kcp                    Delete KCP data and redeploy KCP' \
 		'  make up                           Deploy infrastructure and KCP' \
 		'  make down                         Tear down the local infrastructure' \
 		'  make add-shard ARGS=<name>         Add a shard' \
@@ -41,6 +42,10 @@ deploy-kcp:
 
 teardown-kcp:
 	bash hack/teardown-kcp.sh
+
+reset-kcp:
+	$(MAKE) teardown-kcp
+	$(MAKE) deploy-kcp
 
 up: deploy-infra
 	$(MAKE) deploy-kcp
