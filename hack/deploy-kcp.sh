@@ -92,7 +92,8 @@ deploy_kcp() {
     --version "${ETCD_DRUID_VERSION}" \
     --namespace "${KCP_NAMESPACE}" --wait --timeout "${DEPLOYMENT_TIMEOUT}"
 
-  apply_etcd "etcd-root"
+  etcd_name=etcd-root
+  apply_etcd "${etcd_name}"
   kubectl --kubeconfig="${KIND_CONFIG}" -n "${KCP_NAMESPACE}" wait --for=condition=Ready "etcd/${etcd_name}" \
     --timeout="${DEPLOYMENT_TIMEOUT}"
 
