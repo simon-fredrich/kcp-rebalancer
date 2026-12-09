@@ -58,14 +58,15 @@ func TestRunRejectsArgumentsBeforeConnecting(t *testing.T) {
 		{"positional"}, {"--migration-timeout=0"}, {"--migration-timeout=-1m"},
 		{"--migration-timeout=invalid"}, {"--unknown"}, {"--rebalance-type=unknown"}, {"--rebalance-type="},
 		{"--apply"}, {"--apply", "--plan-out=plan.json"}, {"--plan-out="},
-		{"--plan-in=plan.json"}, {"--force"}, {"--apply", "--plan-in="},
+		{"--force"}, {"--apply", "--plan-in="}, {"--plan-in=plan.json", "--plan-out=plan.json", "--rebalance-type=count"},
+		{"--plan-in=plan.json", "--plan-out=plan.json"}, {"--plan-in=plan.json", "--rebalance-type=count"},
 		{"--apply", "--plan-in=plan.json", "--rebalance-type=count"},
 		{"--hosting-kubeconfig=hosting.yaml"}, {"--namespace=kcp"},
 		{"--shard-server=root=http://localhost:8443"}, {"--shard-server=root=https://localhost:8443/clusters/root"},
 		{"--shard-server=https://localhost:8443"}, {"--shard-server==https://localhost:8443"},
 		{"--shard-server=root=https://localhost:8443?query"}, {"--shard-server=root=https://user@localhost:8443"},
 	} {
-		if err := Run(context.Background(), args, io.Discard, io.Discard); err == nil {
+		if _, err := parse(args, io.Discard); err == nil {
 			t.Fatalf("expected error for %v", args)
 		}
 	}
@@ -223,5 +224,45 @@ func TestRunWritesPlanFile(t *testing.T) {
 	if err := Run(context.Background(), append(args, "--force"), &out, io.Discard); err != nil ||
 		!strings.Contains(out.String(), "skipping 1 stale moves") {
 		t.Fatalf("expected forced retry to skip stale move: %v, %s", err, out.String())
+	}
+}
+
+func TestRunPrintsSavedPlanWithoutConnecting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "plan.json")
+
+	one := rebalance.Workspace{Cluster: "one", Path: "root:one", Weight: 1}
+	two := rebalance.Workspace{Cluster: "two", Path: "root:two", Weight: 1}
+	plan := rebalance.SavedPlan{
+		Version:   1,
+		Policy:    rebalance.PlanPolicy{Type: "count"},
+		ShardUIDs: map[string]string{"a": "uid-a", "b": "uid-b"},
+		Inventory: rebalance.Inventory{
+			"a": {one, two},
+			"b": {},
+		},
+		Moves: []rebalance.Move{
+			{Workspace: two, From: "a", To: "b"},
+		},
+	}
+
+	data, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	err = Run(context.Background(), []string{
+		"--plan-in=" + path,
+		"--kcp-kubeconfig=" + filepath.Join(dir, "does-not-exist"),
+	}, &out, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "MOVE root:two (two): a -> b") {
+		t.Fatalf("saved move missing from output: %s", out.String())
 	}
 }
