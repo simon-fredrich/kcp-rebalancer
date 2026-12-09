@@ -19,7 +19,7 @@ It previews a deterministic plan by default and executes a saved plan only with
 - Migration API bound in `root`, as described in the
   [KCP migration guide](https://docs.kcp.io/kcp/v0.33/concepts/sharding/migration/).
 
-The program discovers Shards through KCP's `/services/admin` endpoint and uses their
+The program discovers Shards through KCP's `/clusters/root` endpoint and uses their
 `spec.baseURL` endpoints. For externally forwarded endpoints, pass repeatable
 `--shard-server=shard-name=https://host:port` overrides.
 Inventory includes Ready workspaces with a `kcp.io/path` annotation, including

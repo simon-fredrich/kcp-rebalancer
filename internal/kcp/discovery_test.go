@@ -41,7 +41,7 @@ func TestConnect(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/services/admin/apis/core.kcp.io/v1alpha1/shards" {
+				if r.URL.Path != "/clusters/root/apis/core.kcp.io/v1alpha1/shards" {
 					t.Errorf("unexpected discovery path: %s", r.URL.Path)
 					http.NotFound(w, r)
 					return
