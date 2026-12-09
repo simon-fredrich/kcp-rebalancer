@@ -103,10 +103,26 @@ export KUBECONFIG=.kube/admin.kubeconfig  # Show KCP admin contexts and the shel
 make add-shard ARGS=shard-03
 make create-workspaces                    # Create 100 additional workspaces (requires kubectl ws)
 make create-workspaces ARGS=10            # Create 10 additional workspaces
+make create-workspaces ARGS="3000 --objects-min=36 --objects-max=97"
 ```
 
 Workspace names use the first available `team-<number>` names, starting at
 `team-1`; existing workspaces are skipped.
+
+Optionally supply both `--objects-min` and `--objects-max` to populate each
+new workspace with a randomly selected number of ConfigMaps in the inclusive
+range. A new count is picked for each workspace. Each
+ConfigMap has a deterministic name and data identifying its workspace and object
+number, plus the label `app.kubernetes.io/part-of=kcp-rebalancer-e2e`.
+The script waits for each workspace to become Ready using `DEPLOYMENT_TIMEOUT`,
+then creates an `e2e-objects` namespace and its ConfigMaps through the workspace's
+URL without switching kubeconfig contexts. The namespace and KCP-created
+resources are additional objects, not included in the requested ConfigMap count.
+The workspace must serve the Namespace and ConfigMap APIs.
+Without these flags, workspaces are created without payload objects, as before.
+Existing workspaces are never populated or modified. A population failure stops
+the command; a later run skips the already-created workspace rather than
+repairing its contents. Numeric arguments must be between 1 and 999999999.
 
 KCP's RootShard, Shards, front proxy, certificates, kubeconfig resources, and
 etcd instances live in namespace **`kcp`**. The etcd-druid Helm release also
@@ -191,14 +207,19 @@ Environment variables configure scripts; use `--kcp-kubeconfig` and
 ### Teardown and existing installations
 
 ```sh
-make teardown-kcp          # Delete KCP resources and uninstall both operators
+make teardown-kcp          # Delete KCP resources, etcd data, and both operators
 make down                  # Delete the entire kind cluster and generated kubeconfigs
 ```
 
 `make teardown-kcp` treats `KCP_NAMESPACE` as a dedicated environment: it deletes
 all KCP operator resources, cert-manager Certificates/Issuers, and etcd resources
-there, including added shards. It retains namespaces and storage volumes.
-Do not point it at a namespace shared with unrelated installations.
+there, including added shards. It also deletes all PVCs labeled
+`app.kubernetes.io/managed-by=etcd-druid` in that namespace, including claims
+left by earlier teardowns. **This permanently removes the KCP workspaces and
+migrations from the deployment.** Namespaces and unrelated PVCs are retained.
+The storage class's reclaim policy determines whether the underlying volumes
+and their data are deleted or retained. Do not point it at a namespace shared
+with unrelated installations.
 Infrastructure teardown removes only the three configured kubeconfig files,
 not unrelated files under `.kube`.
 
@@ -217,6 +238,83 @@ make build
 ./bin/rebalance --help
 make test
 make vet
+bash hack/create-workspaces_test.sh       # Workspace script tests; no cluster required
+```
+
+### Many-workspaces MILP e2e test
+
+This opt-in test runs on Linux or macOS against a **dedicated, fresh,
+operator-managed root-only KCP deployment**. Provision it separately using
+`make up` (or the equivalent staging deployment). Re-running deployment scripts
+does not remove old shards or workspaces: the test refuses existing user
+workspaces or additional shards. Never target a shared or production deployment.
+Stop other workspace creation and migration activity during the test.
+
+The test needs `bash`, `kubectl` with the `ws` plugin, hosting Kubernetes access,
+the ordinary root admin kubeconfig, and separate wildcard administrator
+credentials trusted by all shards. Enable `LogicalClusterMigration=true` on root
+and its cache before running; newly added shards already enable it.
+For the local deployment, generate wildcard credentials without leaving a
+separate port-forward process running:
+
+```sh
+KUBECONFIG="$PWD/.kube/kind.kubeconfig" \
+  bash hack/generate-kcp-admin-kubeconfig.sh \
+  -s https://localhost:8443 -i -o /tmp/kcp-admin.kubeconfig
+```
+
+Here `-i` disables server certificate verification only for the trusted local
+endpoint; use properly trusted credentials for staging environments.
+
+```sh
+go test -tags=e2e ./test/e2e/manyworkspaces \
+  -run '^TestManyWorkspaces$' -count=1 -v -timeout=6h \
+  -args -run-manyworkspaces \
+  -workspaces=3000 -objects-min=36 -objects-max=97
+```
+
+Start with `-workspaces=6` to validate your deployment and credentials on a fresh
+installation. Each run creates a new fixture; it does not reuse an existing one.
+The ConfigMap and Namespace APIs must be served in newly created workspaces.
+Counts are randomly picked in the inclusive configured range; the namespace is
+additional to the ConfigMap count.
+
+The test verifies the initial payloads, adds `shard-01` and `shard-02` using the
+existing shard script, generates and applies a saved **MILP** plan, and checks
+placement and every workspace's original ConfigMap names and data. A second
+MILP plan must contain no moves. The RootShard must be named `root` and specify
+`spec.image.tag`; new shards use that same KCP version.
+Inventory currently assigns weight `1` to every
+workspace, so object counts exercise migration integrity and scale, not weighted
+object-count balancing.
+
+Connection and runtime flags:
+
+| Flag | Default |
+| --- | --- |
+| `-hosting-kubeconfig` | `.kube/kind.kubeconfig` |
+| `-admin-kubeconfig` | `.kube/admin.kubeconfig`, targeting `/clusters/root` |
+| `-kcp-kubeconfig` | `/tmp/kcp-admin.kubeconfig` |
+| `-kcp-namespace` | `kcp` |
+| `-shard-tls-server-name` | `localhost`, used for direct shard port-forwards |
+| `-readiness-timeout` | `10m` |
+| `-migration-timeout` | `10m` per migration |
+| `-e2e-output` | A new persistent directory under the OS temporary directory |
+
+Relative kubeconfig paths resolve from the repository root. An explicit output
+directory must not already exist. Script/CLI logs, initial payloads, final
+inventory and saved plans remain there for inspection. Credentials use a
+separate temporary directory and are removed after the test. The test stops its
+own port-forwards but **does not delete any cluster resources**, even on failure.
+Inspect active migrations before manually tearing down or preparing another run.
+Migrations execute sequentially, so a large run can take hours; tune the overall
+Go test timeout separately from the per-migration timeout.
+
+Without `-run-manyworkspaces`, the mutating test skips. Its payload-verification
+and local port-forward helper checks can be run without cluster access:
+
+```sh
+go test -tags=e2e ./test/e2e/manyworkspaces -count=1
 ```
 
 ## Safety and behavior
