@@ -87,11 +87,14 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	if opts.apply && opts.planIn == "" {
 		return opts, fmt.Errorf("--apply requires --plan-in")
 	}
-	if !opts.apply && (planInProvided || opts.force) {
-		return opts, fmt.Errorf("--plan-in and --force require --apply")
+	if !(opts.apply && planInProvided) && opts.force {
+		return opts, fmt.Errorf("--force requires --apply and --plan-in")
 	}
 	if opts.apply && policyProvided {
 		return opts, fmt.Errorf("--rebalance-type cannot be used with --apply; the plan specifies the policy")
+	}
+	if planInProvided && (planOutProvided || policyProvided) {
+		return opts, fmt.Errorf("--plan-in not compatible with --plan-out or --rebalance-type")
 	}
 	if _, exists := planners[opts.rebalanceType]; !exists {
 		return opts, fmt.Errorf("unknown --rebalance-type %q; available: %s",
@@ -120,6 +123,19 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+	}
+	if !opts.apply && opts.planIn != "" {
+		plan, err = rebalance.LoadPlan(opts.planIn)
+		if err != nil {
+			return err
+		}
+		planner := planners[opts.rebalanceType]()
+		inventory := plan.Inventory
+		assessment, err := planner.Assess(inventory)
+		if err != nil {
+			return err
+		}
+		return planner.PrintPlan(stdout, plan.Inventory, assessment, plan.Moves)
 	}
 	client, err := kcp.Connect(ctx, opts.kcp, opts.shards, stdout)
 	if err != nil {
