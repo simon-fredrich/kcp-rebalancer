@@ -248,6 +248,48 @@ make vet
 bash hack/create-workspaces_test.sh       # Workspace script tests; no cluster required
 ```
 
+### Sharded-server planning test
+
+This opt-in Go test connects to an already-running kcp sharded test server:
+
+1. Check that the dedicated server has exactly `root` and `shard-1`, with no
+   user workspaces.
+2. Create four `universal` workspaces, pinned to the root shard using
+   `spec.location.selector`.
+3. Save a count-policy plan and check that it proposes two moves to `shard-1`.
+4. Delete the four workspaces during test cleanup, including on failure.
+
+It does not execute migrations, populate objects, import the kcp testing
+framework, or call scripts in `hack/`. Workspace creation and readiness polling
+use Go clients directly. Do not target a shared deployment or run other
+workspace-creating tests concurrently.
+
+In the kcp checkout, run `make build` and `make test-run-sharded-server`. Once
+it prints `Server started`, run this from the rebalancer checkout:
+
+```sh
+go test ./test/e2e/planning -run '^TestPlan$' -count=1 -v -timeout=10m \
+  -args \
+  -kcp-kubeconfig=/absolute/path/to/kcp/.kcp/admin.kubeconfig \
+  -root-shard-kubeconfig=/absolute/path/to/kcp/.kcp-0/admin.kubeconfig
+```
+
+The test uses the root shard's generated `admin.kubeconfig` and
+`shard-client-cert.crt`/`shard-client-cert.key` to create a temporary kubeconfig
+with credentials trusted by both shards for inventory and planning.
+The certificate and key must be alongside the root-shard kubeconfig.
+Workspace creation uses the front-proxy kubeconfig's `kcp-admin` context, so
+workspace initialization receives the ordinary workspace administrator identity
+rather than a shard identity. The default `kcp-admin` context cannot list logical
+clusters across shards. The temporary kubeconfig and plan are deleted when the
+test finishes; no generated credentials are committed.
+With neither kubeconfig flag supplied the test skips; supplying only one is an error.
+Relative paths are resolved from the test package directory; use absolute paths
+to avoid ambiguity. No shard-1 kubeconfig is needed: its endpoint is discovered,
+and the shard-client certificate is trusted by both shards.
+Ordinary `go test ./...` does not connect to or mutate a cluster.
+No Go workspace or new dependencies are needed.
+
 ### Many-workspaces MILP e2e test
 
 This opt-in test runs on Linux or macOS against a **dedicated, fresh,
