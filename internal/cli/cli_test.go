@@ -104,7 +104,7 @@ func TestRunWritesPlanFile(t *testing.T) {
 	root := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/services/admin/apis/core.kcp.io/v1alpha1/shards":
+		case "/clusters/root/apis/core.kcp.io/v1alpha1/shards":
 			fmt.Fprintf(w, `{"apiVersion":"core.kcp.io/v1alpha1","kind":"ShardList","items":[
 					{"metadata":{"name":"root","uid":"root-uid"},"spec":{"baseURL":%q}},
 					{"metadata":{"name":"other","uid":"other-uid"},"spec":{"baseURL":%q}}

@@ -55,7 +55,7 @@ func Connect(ctx context.Context, kubeconfig string, overrides map[string]string
 	rootConfig.Host = base + "/clusters/root"
 
 	adminConfig := rest.CopyConfig(rootConfig)
-	adminConfig.Host = base + "/services/admin"
+	adminConfig.Host = base + "/clusters/root"
 	shards, err := discoverShards(ctx, adminConfig, rootConfig, overrides)
 	if err != nil {
 		return nil, err

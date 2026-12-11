@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: help build test vet deploy-infra teardown-infra deploy-kcp teardown-kcp \
+.PHONY: help build test vet deploy-infra teardown-infra deploy-kcp teardown-kcp reset-kcp \
 	up down add-shard enable-migrations create-workspaces
 
 help:
@@ -14,11 +14,13 @@ help:
 		'  make teardown-infra               Delete the local kind infrastructure' \
 		'  make deploy-kcp                   Deploy KCP to the local cluster' \
 		'  make teardown-kcp                 Remove KCP from the local cluster' \
+		'  make reset-kcp                    Delete KCP data and redeploy KCP' \
 		'  make up                           Deploy infrastructure and KCP' \
 		'  make down                         Tear down the local infrastructure' \
 		'  make add-shard ARGS=<name>         Add a shard' \
 		'  make enable-migrations            Enable migration API and feature gate' \
-		'  make create-workspaces [ARGS=<count>] Create additional workspaces (default: 100)'
+		'  make create-workspaces [ARGS=<count>] Create additional workspaces (default: 100)' \
+		'    ARGS="3000 --objects-min=36 --objects-max=97" also populates new workspaces'
 
 build:
 	go build -o bin/rebalance .
@@ -40,6 +42,10 @@ deploy-kcp:
 
 teardown-kcp:
 	bash hack/teardown-kcp.sh
+
+reset-kcp:
+	$(MAKE) teardown-kcp
+	$(MAKE) deploy-kcp
 
 up: deploy-infra
 	$(MAKE) deploy-kcp

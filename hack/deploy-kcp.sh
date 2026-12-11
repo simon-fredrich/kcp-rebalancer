@@ -5,7 +5,7 @@ set -o nounset
 set -o pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
-KCP_VERSION="${KCP_VERSION:-v0.34.0}"
+KCP_VERSION="${KCP_VERSION:-v0.33.5}"
 ETCD_DRUID_VERSION="${ETCD_DRUID_VERSION:-v0.39.0}"
 ETCD_IMAGE="${ETCD_IMAGE:-europe-docker.pkg.dev/gardener-project/public/gardener/etcd-wrapper:v0.6.2}"
 ETCD_BACKUP_IMAGE="${ETCD_BACKUP_IMAGE:-europe-docker.pkg.dev/gardener-project/public/gardener/etcdbrctl:v0.41.2}"
@@ -73,38 +73,6 @@ spec:
 EOF
 }
 
-apply_shard() {
-  local shard_name="$1"
-  local etcd_name="$2"
-
-  kubectl --kubeconfig="${KIND_CONFIG}" -n "${KCP_NAMESPACE}" apply -f - <<EOF
-apiVersion: operator.kcp.io/v1alpha1
-kind: Shard
-metadata:
-  labels:
-    app.kubernetes.io/name: kcp-operator
-    app.kubernetes.io/managed-by: kustomize
-  name: ${shard_name}
-spec:
-  replicas: 1
-  etcd:
-    endpoints:
-      - http://${etcd_name}-client.${KCP_NAMESPACE}.svc.cluster.local:2379
-  rootShard:
-    ref:
-      name: root
-  auth:
-    serviceAccount:
-      enabled: true
-  extraArgs:
-    - --feature-gates=LogicalClusterMigration=true
-  image:
-    tag: ${KCP_VERSION}
-EOF
-  kubectl --kubeconfig="${KIND_CONFIG}" -n "${KCP_NAMESPACE}" wait --for=condition=Available "shard/${shard_name}" \
-    --timeout="${DEPLOYMENT_TIMEOUT}"
-}
-
 deploy_kcp() {
   kubectl --kubeconfig="${KIND_CONFIG}" create namespace "${KCP_NAMESPACE}" --dry-run=client -o yaml |
     kubectl --kubeconfig="${KIND_CONFIG}" apply -f -
@@ -124,11 +92,10 @@ deploy_kcp() {
     --version "${ETCD_DRUID_VERSION}" \
     --namespace "${KCP_NAMESPACE}" --wait --timeout "${DEPLOYMENT_TIMEOUT}"
 
-  for etcd_name in etcd-root etcd-1 etcd-2; do
-    apply_etcd "${etcd_name}"
-    kubectl --kubeconfig="${KIND_CONFIG}" -n "${KCP_NAMESPACE}" wait --for=condition=Ready "etcd/${etcd_name}" \
-      --timeout="${DEPLOYMENT_TIMEOUT}"
-  done
+  etcd_name=etcd-root
+  apply_etcd "${etcd_name}"
+  kubectl --kubeconfig="${KIND_CONFIG}" -n "${KCP_NAMESPACE}" wait --for=condition=Ready "etcd/${etcd_name}" \
+    --timeout="${DEPLOYMENT_TIMEOUT}"
 
   log "Create Root Shard"
   kubectl --kubeconfig="${KIND_CONFIG}" -n "${KCP_NAMESPACE}" apply -f - <<EOF
@@ -172,10 +139,6 @@ spec:
 EOF
   kubectl --kubeconfig="${KIND_CONFIG}" -n "${KCP_NAMESPACE}" wait --for=condition=Available rootshard/root \
     --timeout="${DEPLOYMENT_TIMEOUT}"
-
-  log "Create Shards"
-  apply_shard shard-01 etcd-1
-  apply_shard shard-02 etcd-2
 
   log "Set up Front Proxy"
   kubectl --kubeconfig="${KIND_CONFIG}" -n "${KCP_NAMESPACE}" apply -f - <<EOF
